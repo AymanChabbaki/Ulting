@@ -19,6 +19,7 @@ import {
   Table2,
   TriangleAlert,
   Info,
+  CalendarDays,
 } from "lucide-react";
 
 import { useAudit, useSession } from "../App.jsx";
@@ -63,9 +64,9 @@ function RailTip({ label, collapsed, children }) {
   );
 }
 
-export default function Shell() {
+export default function Shell({ social = false }) {
   const { data, loading, error, window: win, setWindow, search, accountId, accountIds, mode, reload } =
-    useAudit();
+    useAudit() || {};
   const { user, signOut } = useSession();
   const { t, lang } = useLang();
   const navigate = useNavigate();
@@ -98,7 +99,7 @@ export default function Shell() {
   }, [error]);
 
   const isPortfolio = mode === "portfolio";
-  const NAV = isPortfolio ? NAV_PORTFOLIO : NAV_SINGLE;
+  const NAV = social ? [{ to: "/social", label: "Social Studio", end: true, Icon: CalendarDays }] : isPortfolio ? NAV_PORTFOLIO : NAV_SINGLE;
 
   const account = data?.account;
   const counts = isPortfolio ? data?.counts : data?.audit?.counts;
@@ -169,7 +170,7 @@ export default function Shell() {
           <div className="sidebar-scroll">
             <div className="nav-group">
               <div className="nav-label">{t("Account")}</div>
-              <AccountSwitcher activeIds={accountIds} search={search} />
+              {social ? <NavLink className="nav-item" to="/"><span className="nav-icon"><Gauge size={18} /></span><span className="nav-text">{t("Ad accounts")}</span></NavLink> : <AccountSwitcher activeIds={accountIds} search={search} />}
             </div>
 
             <nav className="nav-group">
@@ -197,6 +198,8 @@ export default function Shell() {
                 </RailTip>
               ))}
             </nav>
+
+            {!social && <nav className="nav-group"><RailTip label={t("Social Studio")} collapsed={collapsed}><NavLink to="/social" className="nav-item is-accent"><span className="nav-icon"><CalendarDays size={18} /></span><span className="nav-text">{t("Social Studio")}</span></NavLink></RailTip></nav>}
 
             {data && (
               <div className="nav-group hide-collapsed">
@@ -241,12 +244,12 @@ export default function Shell() {
           <header className="topbar">
             <div className="topbar-title">
               <h1>
-                {isPortfolio
+                {social ? "ULTEx Social Studio" : isPortfolio
                   ? t("{n} accounts compared", { n: data?.accounts?.length ?? accountIds.length })
                   : account?.name || "…"}
               </h1>
               <p>
-                {isPortfolio
+                {social ? t("Content publishing and scheduling") : isPortfolio
                   ? (data?.accounts || []).map((a) => a.accountName).join(" · ") ||
                     accountIds.join(", ")
                   : accountId}
@@ -259,7 +262,7 @@ export default function Shell() {
               </p>
             </div>
 
-            <div className="topbar-actions">
+            {!social && <div className="topbar-actions">
               <DateRangePicker
                 value={win}
                 label={t(data?.window?.label || "Last 30 days")}
@@ -301,7 +304,7 @@ export default function Shell() {
                   </Popover.Portal>
                 </Popover.Root>
               )}
-            </div>
+            </div>}
           </header>
 
           <div className="content">

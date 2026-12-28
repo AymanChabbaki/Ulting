@@ -15,3 +15,9 @@ backend/generated/
 backend/logo-cache/
 # Saved strategist chats (local dev; in Docker they live in the /data volume)
 backend/chats/
+
+# Social Studio media, OAuth credentials and local publishing data
+/social-studio/private/
+
+# Local Social Studio smoke-test logs and temporary test script
+/tmp/social-local/

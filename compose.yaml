@@ -8,8 +8,12 @@ services:
     env_file:
       - path: .env.local
         format: raw
+      - path: social-studio/private/gateway.env
+        format: raw
+        required: false
     environment:
       ULTING_DATA_DIR: /data
+      SOCIAL_STUDIO_URL: http://social-studio:4179
       SESSION_COOKIE_SECURE: "true"
       CORS_ORIGINS: https://reports.ultex.ma
     volumes:
@@ -20,6 +24,25 @@ services:
       - ./brand:/app/brand:ro
     expose:
       - "8000"
+    restart: unless-stopped
+
+  social-studio:
+    build: ./social-studio
+    env_file:
+      - path: social-studio/private/gateway.env
+        format: raw
+        required: false
+      - path: social-studio/private/.env
+        format: raw
+        required: false
+    environment:
+      SOCIAL_HOST: 0.0.0.0
+      SOCIAL_PORT: "4179"
+      DATA_DIR: /data
+    volumes:
+      - ./social-studio/private/data:/data
+    expose:
+      - "4179"
     restart: unless-stopped
 
   frontend:

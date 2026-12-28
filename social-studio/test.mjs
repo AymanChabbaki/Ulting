@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import {createHash} from 'node:crypto';
+import path from 'node:path';
+process.env.DATA_DIR=await mkdtemp(path.join(os.tmpdir(),'ultex-test-'));
+process.env.SOCIAL_LIVE_PUBLISH='false';
+process.env.SOCIAL_SKIP_LOCAL_CONFIG='true';
+process.env.SOCIAL_GATEWAY_SECRET='test-only';
+const key=createHash('sha256').update('ulting-social-v1:test-only').digest('hex');
+const headers={'X-Ulting-Social-Key':key};
+process.env.SOCIAL_PORT='4189';
+const {server}=await import('./server.mjs');
+const {connections,canPublish,publish}=await import('./official.mjs');
+let base;
+const req=(route,body)=>fetch(base+route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+base='http://127.0.0.1:'+server.address().port;
+test('approval, captions, media, scheduling, revoke and delete',async()=>{
+ const state=await (await fetch(base+'/api/state',{headers})).json();assert.equal(state.live,false);
+ let r=await fetch(base+'/api/new',{method:'POST',headers:{...headers,'X-Filename':'test.png'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64')});
+ assert.equal(r.status,201);const p=await r.json();assert.equal(p.state,'draft');
+ const url='/api/posts/'+p.id;
+ const media=await fetch(base+url+'/media',{headers:{...headers,Range:'bytes=0-3'}});assert.equal(media.status,206);assert.equal((await media.arrayBuffer()).byteLength,4);
+ const draft={title:'Test draft',platforms:['instagram','facebook'],captions:{instagram:'Test IG',facebook:'Test FB'},when:new Date(Date.now()+3600000).toISOString()};
+ r=await req(url+'/approve',{...draft,captions:{}});assert.equal(r.status,400);
+ r=await req(url+'/approve',{...draft,mode:'live',consent:true});assert.equal(r.status,400);
+ r=await req(url,draft);assert.equal(r.status,200);
+ r=await req(url+'/approve',draft);assert.equal(r.status,200);assert.equal((await r.json()).state,'scheduled');
+ r=await req(url,draft);assert.equal(r.status,409);
+ r=await req(url+'/revoke',{});assert.equal(r.status,200);assert.equal((await r.json()).state,'draft');
+ r=await req(url+'/delete',{});assert.equal(r.status,200);
+ assert.equal((await (await fetch(base+'/api/state',{headers})).json()).posts.length,0);
+ assert.equal((await fetch(base+'/api/state')).status,403);
+ assert.equal((await fetch(base+'/api/state',{headers:{'X-Ulting-Social-Key':'bad'}})).status,403);
+});
+test('official integrations keep restricted platforms manual',()=>{
+ assert.equal(connections().tiktok.configured,false);
+ assert.equal(connections().linkedin.configured,false);
+ assert.equal(canPublish('tiktok',{media:{type:'video/mp4'}}),false);
+ assert.equal(canPublish('instagram',{media:{type:'image/png'}}),false);
+});
+test('official adapters use only official endpoints; no real network',async()=>{
+ const file=path.join(process.env.DATA_DIR,'mock.mp4');
+ await writeFile(file,Buffer.from('mock media'));
+ const tokenFile=path.join(process.env.DATA_DIR,'youtube-oauth.json');
+ await writeFile(tokenFile,JSON.stringify({client_id:'dummy',client_secret:'dummy',refresh_token:'dummy',channel_id:'UCmock'}));
+ const platformEnv={FACEBOOK_PAGE_ID:'123',FACEBOOK_PAGE_TOKEN:'dummy',INSTAGRAM_ACCOUNT_ID:'456',INSTAGRAM_ACCESS_TOKEN:'dummy'};
+ const old=Object.fromEntries(Object.keys(platformEnv).map(k=>[k,process.env[k]]));
+ Object.assign(process.env,platformEnv);
+ const p={title:'Test',captions:{youtube:'Y',facebook:'F',instagram:'I'},youtubePrivacy:'private',media:{name:'mock.mp4',type:'video/mp4',size:10}};
+ const original=globalThis.fetch,seen=[];
+ const json=(b,h={})=>new Response(JSON.stringify(b),{status:200,headers:h});
+ globalThis.fetch=async(input,opts={})=>{
+  const url=new URL(input);seen.push(url.origin);
+  if(opts.body?.destroy)opts.body.destroy();
+  switch(url.host){
+   case 'oauth2.googleapis.com':return json({access_token:'dummy'});
+   case 'www.googleapis.com':
+    if(url.pathname.includes('/channels'))return json({items:[{id:'UCmock'}]});
+    if(opts.method==='POST')return json({}, {location:'https://www.googleapis.com/upload/mock'});
+    return json({id:'video1'});
+   case 'graph-video.facebook.com':return json({id:'fb1'});
+   case 'graph.facebook.com':
+    if(url.pathname.endsWith('/media'))return json({id:'ig1',uri:'https://rupload.facebook.com/mock'});
+    if(url.pathname.endsWith('/media_publish'))return json({id:'igpost'});
+    return json({status_code:'FINISHED'});
+   case 'rupload.facebook.com':return json({success:true});
+   default:throw Error('Unexpected host');
+  }
+ };
+ try{for(const platform of ['youtube','facebook','instagram'])assert.equal((await publish(platform,p,file)).status,'submitted');
+  assert.deepEqual(seen,['https://oauth2.googleapis.com','https://www.googleapis.com','https://www.googleapis.com','https://www.googleapis.com','https://graph-video.facebook.com','https://graph.facebook.com','https://rupload.facebook.com','https://graph.facebook.com','https://graph.facebook.com']);
+ }finally{globalThis.fetch=original;for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+test.after(async()=>{await new Promise(r=>server.close(r));await rm(process.env.DATA_DIR,{recursive:true,force:true});});

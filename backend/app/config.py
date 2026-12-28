@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(REPO_ROOT / ".env.local", REPO_ROOT / ".env"),
+        env_file=(REPO_ROOT / ".env.local", REPO_ROOT / ".env", REPO_ROOT / "social-studio/private/gateway.env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     # Video (Google Veo through the Gemini API) -- OpenAI shut Sora down.
     gemini_api_key: str = ""
     gemini_video_model: str = "veo-3.1-generate-preview"
+
+    social_gateway_secret: str = ""
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 

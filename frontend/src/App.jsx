@@ -27,6 +27,7 @@ const Portfolio = lazy(() => import("./pages/Portfolio.jsx"));
 const Strategist = lazy(() => import("./pages/Strategist.jsx"));
 const Creative = lazy(() => import("./pages/Creative.jsx"));
 const AdManager = lazy(() => import("./pages/AdManager.jsx"));
+const SocialStudio = lazy(() => import("./pages/SocialStudio.jsx"));
 
 const SessionContext = createContext(null);
 export const useSession = () => useContext(SessionContext);
@@ -258,6 +259,9 @@ export default function App() {
       <AccountsProvider>
         <Routes>
           <Route path="/" element={<Accounts />} />
+          <Route path="/social" element={<Shell social />} >
+            <Route index element={<Lazy><SocialStudio /></Lazy>} />
+          </Route>
 
           <Route
             path="/a/:accountId"

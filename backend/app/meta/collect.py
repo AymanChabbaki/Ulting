@@ -236,6 +236,7 @@ async def collect_account(
             account_summary,
             trend,
             previous,
+            ad_links,
         ) = await asyncio.gather(
             _fetch_account(act, client),
             graph_get_all(f"{act}/campaigns", {"fields": CAMPAIGN_FIELDS}, client=client),
@@ -261,7 +262,16 @@ async def collect_account(
                 source="previous_period",
                 warnings=warnings,
             ),
+            # The « voir la pub » link of the report. Asked separately so a refused
+            # field costs only the links, not the whole ads list.
+            _safe(
+                graph_get_all(f"{act}/ads", {"fields": "id,preview_shareable_link"}, client=client),
+                [],
+                source="ad_links",
+                warnings=warnings,
+            ),
         )
+        preview_by_ad = {r["id"]: r.get("preview_shareable_link") for r in ad_links if r.get("id")}
 
     # Objective lives on the campaign but is needed to read results at every
     # level, so it is pushed down the tree here rather than looked up in rules.
@@ -285,6 +295,7 @@ async def collect_account(
         ad["objective"] = objective
         ad["insights"] = row
         ad["metrics"] = derive_metrics(row, objective)
+        ad["preview_shareable_link"] = preview_by_ad.get(ad["id"])
 
     summary_rows = account_summary.get("data") or []
     summary_row = summary_rows[0] if summary_rows else {}

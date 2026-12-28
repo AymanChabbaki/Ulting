@@ -92,3 +92,45 @@ docker compose ps
 Sign in through `https://reports.ultex.ma`, open an account and verify the audit, Strategist stream, Creative gallery, and Ad manager plan view. Do not apply an ad change just as a smoke test. In browser developer tools, the session cookie should be `HttpOnly`, `Secure`, and `SameSite=Lax`. The Meta and OpenAI tokens must never appear in browser requests or the frontend build.
 
 For later updates, rebuild with `docker compose up -d --build` from the Ulting directory. Back up the `ulting_data` volume before upgrades. To inspect failures, use `docker compose logs --tail=100 backend frontend`.
+
+## ULTEx Social Studio
+
+The authenticated route is `/social`. The browser talks only to
+`/api/social/*` via the FastAPI session gateway. The Node 22 publishing service
+has no public port and requires a separate internal gateway secret. It stores
+drafts, media, OAuth credentials and the queue in a private persistent bind mount.
+
+On the deployment host, **before rebuilding**, provision
+`social-studio/private/gateway.env` (one line: `SOCIAL_GATEWAY_SECRET=<random 32-byte hex secret>`);
+`social-studio/private/.env` (publication credentials only, initially
+`SOCIAL_LIVE_PUBLISH=false`); and `social-studio/private/data/` for media,
+`posts.json`, and `youtube-oauth.json`. Transfer existing credentials directly
+through an authorized secure channel, never Git. The local desktop migration
+copies only draft records and their media, not previously approved schedules,
+into the ignored private folder. Transfer that folder securely; do not activate
+two live workers against the same accounts. On Linux, restrict file permissions,
+ensure the worker UID 1000 can read/write the data directory, and restrict the
+gateway and token files to administrators. Back up the private folder securely.
+
+If desired, generate a gateway secret on the deployment host:
+```bash
+umask 077
+mkdir -p social-studio/private/data
+printf 'SOCIAL_GATEWAY_SECRET=%s\n' "$(openssl rand -hex 32)" > social-studio/private/gateway.env
+sudo chown -R 1000:1000 social-studio/private/data
+```
+
+Then follow the existing Compose rebuild procedure. Apply the updated
+`/api/social/new` location from `deploy/reports-https.conf` to the existing
+HTTPS proxy server block and test/reload Nginx if uploads above 25 MB are needed.
+The frontend proxy allows 250 MB media; the public proxy retains 25 MB until
+this location is applied. Do not append a duplicate server block.
+
+Check that `/api/social/state` rejects unauthenticated requests, then sign in
+and open `/social`. Verify credentials against the official platform accounts.
+With live publishing disabled, create an image draft and approve it manually;
+confirm nothing is posted. Enable `SOCIAL_LIVE_PUBLISH=true` in the private
+.env only after checking credentials and obtaining publication approval.
+A new explicit live approval is required for each item. TikTok and LinkedIn
+remain manual calendar handoffs; Instagram automatic publishing supports video
+Reels only. Credential presence does not establish token validity.

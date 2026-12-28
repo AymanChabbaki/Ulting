@@ -33,6 +33,7 @@ from reportlab.platypus import (
 )
 
 from .creative import BRAND_DIR
+from .funnels import funnel_of
 
 NAVY = colors.HexColor("#0d2a52")
 BLUE = colors.HexColor("#0b5cb8")
@@ -74,6 +75,12 @@ TEXT = {
         "campaigns": "Campaigns",
         "ads_best": "Best ads (lowest cost per result)",
         "ads_waste": "Ads spending without results",
+        "origin": "Where the leads came from",
+        "origin_sub": "Every ad that brought results in the period, by funnel, campaign and ad set. Links open the ad.",
+        "origin_none": "No ad brought results in this period.",
+        "funnel": "Funnel", "campaign": "Campaign", "adset": "Ad set", "ad": "Ad",
+        "funnel_line": "{funnel}: {results} results for {spend} ({cpr} per result)",
+        "l_preview": "preview", "l_post": "post", "l_manager": "Ads Manager",
         "audit": "Audit",
         "categories": "Score by area",
         "findings": "Findings and recommendations",
@@ -115,6 +122,12 @@ TEXT = {
         "campaigns": "Campagnes",
         "ads_best": "Meilleures publicités (coût par résultat le plus bas)",
         "ads_waste": "Publicités qui dépensent sans résultat",
+        "origin": "D'où viennent les leads",
+        "origin_sub": "Chaque publicité qui a apporté des résultats sur la période, par funnel, campagne et ensemble. Les liens ouvrent la publicité.",
+        "origin_none": "Aucune publicité n'a apporté de résultat sur cette période.",
+        "funnel": "Funnel", "campaign": "Campagne", "adset": "Ensemble", "ad": "Publicité",
+        "funnel_line": "{funnel} : {results} résultats pour {spend} ({cpr} par résultat)",
+        "l_preview": "aperçu", "l_post": "publication", "l_manager": "Ads Manager",
         "audit": "Audit",
         "categories": "Score par domaine",
         "findings": "Constats et recommandations",
@@ -457,6 +470,79 @@ def _takeaways(snapshot: dict, audit: dict, cur: str, t: dict) -> list[str]:
     return out
 
 
+def _ad_links(ad: dict, act: str, t: dict) -> str:
+    """Clickable links of one ad: Meta preview, the Facebook post, Ads Manager."""
+    links = []
+    if ad.get("preview_shareable_link"):
+        links.append((t["l_preview"], ad["preview_shareable_link"]))
+    story = ((ad.get("creative") or {}).get("effective_object_story_id") or "")
+    if "_" in story:
+        page_id, post_id = story.split("_", 1)
+        links.append((t["l_post"], f"https://www.facebook.com/{page_id}/posts/{post_id}"))
+    if act and ad.get("id"):
+        links.append((t["l_manager"], "https://adsmanager.facebook.com/adsmanager/manage/ads"
+                                      f"?act={act}&selected_ad_ids={ad['id']}"))
+    return " · ".join(f'<a href="{escape(url, {chr(34): "&quot;"})}" color="#0b5cb8"><u>{label}</u></a>'
+                      for label, url in links)
+
+
+def _lead_origin(snapshot: dict, cur: str, t: dict, st: dict, lang: str) -> list:
+    """Funnel → campaign → ad set → ad, for every ad with results in the window."""
+    account = snapshot.get("account") or {}
+    act = str(account.get("account_id") or account.get("id") or "").removeprefix("act_")
+    campaigns = {c["id"]: c for c in snapshot.get("campaigns", [])}
+    adsets = {a["id"]: a for a in snapshot.get("adsets", [])}
+    rows = []
+    for ad in snapshot.get("ads", []):
+        m = ad.get("metrics") or {}
+        if not (m.get("results") or 0):
+            continue
+        camp = campaigns.get(ad.get("campaign_id")) or {}
+        rows.append({
+            "funnel": funnel_of(act, camp.get("name"), lang),
+            "campaign": camp.get("name") or ad.get("campaign_id") or "",
+            "adset": (adsets.get(ad.get("adset_id")) or {}).get("name") or ad.get("adset_id") or "",
+            "ad": ad, "results": float(m.get("results") or 0), "spend": float(m.get("spend") or 0),
+        })
+    out: list = [PageBreak(), Paragraph(t["origin"], st["h1"]), Paragraph(_safe(t["origin_sub"]), st["muted"]),
+                 Spacer(1, 6)]
+    if not rows:
+        return out + [Paragraph(t["origin_none"], st["body"])]
+
+    # One line per funnel first: the totals the team asks for.
+    totals: dict[str, list[float]] = {}
+    for r in rows:
+        tot = totals.setdefault(r["funnel"], [0.0, 0.0])
+        tot[0] += r["results"]
+        tot[1] += r["spend"]
+    for funnel, (results, spend) in sorted(totals.items(), key=lambda x: -x[1][0]):
+        out.append(Paragraph(_safe(t["funnel_line"].format(
+            funnel=funnel, results=_num(results), spend=_money(spend, cur),
+            cpr=_money(spend / results, cur) if results else t["none"])), st["bullet"], bulletText="•"))
+    out.append(Spacer(1, 6))
+
+    order = {f: i for i, (f, _) in enumerate(sorted(totals.items(), key=lambda x: -x[1][0]))}
+    rows.sort(key=lambda r: (order[r["funnel"]], r["campaign"].lower(), r["adset"].lower(), -r["results"]))
+    width = PAGE_W - 2 * MARGIN
+    table_rows = []
+    for r in rows[:150]:
+        ad = r["ad"]
+        links = _ad_links(ad, act, t)
+        ad_cell = f"<b>{_safe(ad.get('name'))}</b>" + (f"<br/><font size=\"7.5\">{links}</font>" if links else "")
+        table_rows.append([
+            Paragraph(f"<b>{_safe(r['funnel'])}</b>", st["cell"]),
+            Paragraph(_safe(r["campaign"]), st["cell"]),
+            Paragraph(_safe(r["adset"]), st["cell"]),
+            Paragraph(ad_cell, st["cell"]),
+            _num(r["results"]), _money(r["spend"], cur),
+            _money(r["spend"] / r["results"], cur) if r["results"] else t["none"],
+        ])
+    out.append(_table(
+        [t["funnel"], t["campaign"], t["adset"], t["ad"], t["results"], t["spend"], t["cpr"]],
+        table_rows, [width * x for x in (0.12, 0.17, 0.16, 0.22, 0.10, 0.12, 0.11)], st, numeric_from=4))
+    return out
+
+
 # ------------------------------------------------------------------ build
 
 def build_report(snapshot: dict, audit: dict, *, window_label: str, lang: str = "fr") -> bytes:
@@ -613,6 +699,9 @@ def build_report(snapshot: dict, audit: dict, *, window_label: str, lang: str = 
         story += [Paragraph(t["ads_best"], st["h2"]), _table(ad_header, ad_rows(best), ad_widths, st)]
     if waste:
         story += [Paragraph(t["ads_waste"], st["h2"]), _table(ad_header, ad_rows(waste), ad_widths, st)]
+
+    # ---- where the leads came from
+    story += _lead_origin(snapshot, cur, t, st, lang)
 
     # ---- audit
     story += [PageBreak(), Paragraph(t["audit"], st["h1"])]

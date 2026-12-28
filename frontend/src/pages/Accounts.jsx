@@ -58,6 +58,8 @@ export default function Accounts() {
         </div>
       </header>
 
+      <button className="btn btn-primary" style={{ marginTop: 22 }} onClick={() => navigate("/social")}>{t("Open Social Studio")}</button>
+
       {state.token && (
         <div
           className="card card-pad"

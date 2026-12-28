@@ -15,6 +15,7 @@ from .routers import adops as adops_router
 from .routers import creative as creative_router
 from .routers import data as data_router
 from .routers import strategy as strategy_router
+from .routers import social as social_router
 
 settings = get_settings()
 
@@ -37,6 +38,7 @@ app.include_router(data_router.router)
 app.include_router(strategy_router.router)
 app.include_router(creative_router.router)
 app.include_router(adops_router.router)
+app.include_router(social_router.router)
 
 
 @app.get("/api/health")
