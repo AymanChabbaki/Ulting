@@ -31,6 +31,7 @@ test('approval, captions, media, scheduling, revoke and delete',async()=>{
  r=await req(url,draft);assert.equal(r.status,409);
  r=await req(url+'/revoke',{});assert.equal(r.status,200);assert.equal((await r.json()).state,'draft');
  r=await req(url+'/delete-published',{platform:'facebook',confirm:true});assert.equal(r.status,409);
+ r=await req(url+'/delete-published',{platform:'youtube',confirm:true});assert.equal(r.status,409);
  r=await req(url+'/delete',{});assert.equal(r.status,200);
  assert.equal((await (await fetch(base+'/api/state',{headers})).json()).posts.length,0);
  assert.equal((await fetch(base+'/api/state')).status,403);

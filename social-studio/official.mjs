@@ -47,40 +47,60 @@ export function remoteId(platform,result){
  let value=result.externalId;
  if(!value&&platform==='instagram')value=result.note?.match(/^Instagram accepted Reel ID (\d+); verify on the account\.$/)?.[1];
  if(!value&&platform==='facebook')value=result.url?.match(/^https:\/\/www\.facebook\.com\/(\d+(?:_\d+)?)$/)?.[1];
+ if(!value&&platform==='youtube')value=result.url?.match(/^https:\/\/www\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/)?.[1];
  if(platform==='instagram')return /^\d+$/.test(value||'')?value:'';
  if(platform==='facebook')return /^\d+(?:_\d+)?$/.test(value||'')?value:'';
+ if(platform==='youtube')return typeof value==='string'&&/^[A-Za-z0-9_-]{11}$/.test(value)?value:'';
  return '';
 }
 export function canDelete(platform,result){
- if(!['facebook','instagram'].includes(platform)||result?.status!=='submitted'||!remoteId(platform,result))return false;
+ if(!['facebook','instagram','youtube'].includes(platform)||result?.status!=='submitted'||!remoteId(platform,result))return false;
+ if(platform==='youtube')return !!ytCredentials()?.channel_id;
  return platform==='facebook'?connections().facebook.configured:!!(id('INSTAGRAM_ACCOUNT_ID')&&(env('INSTAGRAM_DELETE_ACCESS_TOKEN')||env('INSTAGRAM_ACCESS_TOKEN')));
 }
 export async function deletePublished(platform,result){
  if(!canDelete(platform,result))return {status:'failed',note:'Published item or deletion credentials unavailable.'};
  const externalId=remoteId(platform,result);
  try{
+  if(platform==='youtube'){
+   const {token,channelId}=await youtubeToken(true);
+   const url='https://www.googleapis.com/youtube/v3/videos';
+   const query=new URLSearchParams({part:'snippet',id:externalId});
+   const {body:video}=await request(url+'?'+query,{headers:auth(token),signal:AbortSignal.timeout(15000)});
+   if(video.items?.length!==1||video.items[0].id!==externalId||video.items[0].snippet?.channelId!==channelId)
+    throw fail('YouTube could not verify this video belongs to the approved channel. It may already have been removed or be inaccessible; no deletion was sent.');
+   const {res}=await request(url+'?'+new URLSearchParams({id:externalId}),{method:'DELETE',headers:auth(token),signal:AbortSignal.timeout(30000)});
+   if(res.status!==204)throw new Error('No explicit YouTube deletion confirmation');
+   return {status:'deleted',note:'YouTube confirmed deletion (HTTP 204).',externalId};
+  }
   const token=platform==='facebook'?await facebookToken():(env('INSTAGRAM_DELETE_ACCESS_TOKEN')||env('INSTAGRAM_ACCESS_TOKEN'));
   const {body}=await request(api('graph.facebook.com',externalId),{method:'DELETE',headers:auth(token),signal:AbortSignal.timeout(30000)});
   if(body.success!==true)throw new Error('No explicit deletion confirmation');
   if(body.deleted_id&&String(body.deleted_id)!==externalId)throw new Error('Unexpected deleted ID');
   return {status:'deleted',note:'Platform confirmed deletion.',externalId};
  }catch(e){
-  return {status:e.definite?'failed':'unconfirmed',note:e.definite?(platform==='instagram'?e.message+' Instagram deletion requires instagram_manage_contents with Facebook Login and access to the connected Page.':e.message):'Deletion outcome uncertain. Verify on the official platform before trying again.'};
+  const note=e.definite?e.message+(platform==='instagram'?' Instagram deletion requires instagram_manage_contents with Facebook Login and access to the connected Page.':platform==='youtube'?' YouTube deletion requires channel authorization with youtube.force-ssl or youtube (upload-only is insufficient).':''):'Deletion outcome uncertain. Verify on the official platform before trying again.';
+  return {status:e.definite?'failed':'unconfirmed',note};
  }
 }
-async function youtube(p,file){
+async function youtubeToken(forDeletion=false){
  const c=ytCredentials();if(!c)throw fail('YouTube OAuth is not configured.');
- const {body:t}=await request('https://oauth2.googleapis.com/token',{method:'POST',body:form({client_id:c.client_id,client_secret:c.client_secret||'',refresh_token:c.refresh_token,grant_type:'refresh_token'})});
+ const {body:t}=await request('https://oauth2.googleapis.com/token',{method:'POST',body:form({client_id:c.client_id,client_secret:c.client_secret||'',refresh_token:c.refresh_token,grant_type:'refresh_token'}),signal:AbortSignal.timeout(15000)});
  if(!t.access_token)throw fail('Google OAuth did not return an access token.');
- const {body:ch}=await request('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true',{headers:auth(t.access_token)});
+ if(forDeletion&&typeof t.scope==='string'&&!t.scope.split(/\s+/).some(s=>['https://www.googleapis.com/auth/youtube','https://www.googleapis.com/auth/youtube.force-ssl','https://www.googleapis.com/auth/youtubepartner'].includes(s)))throw fail('YouTube OAuth token lacks a deletion-capable scope. Reauthorize the approved channel before deleting.');
+ const {body:ch}=await request('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true',{headers:auth(t.access_token),signal:AbortSignal.timeout(15000)});
  if(ch.items?.length!==1||ch.items[0].id!==c.channel_id)throw fail('Google authorization does not match the approved YouTube channel.');
+ return {token:t.access_token,channelId:c.channel_id};
+}
+async function youtube(p,file){
+ const {token}=await youtubeToken();
  const size=(await fsp.stat(file)).size;
- const {res}=await request('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',{method:'POST',headers:{...auth(t.access_token),'Content-Type':'application/json','X-Upload-Content-Type':p.media.type,'X-Upload-Content-Length':String(size)},body:JSON.stringify({snippet:{title:p.title,description:p.captions.youtube,categoryId:'22'},status:{privacyStatus:p.youtubePrivacy}})});
+ const {res}=await request('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',{method:'POST',headers:{...auth(token),'Content-Type':'application/json','X-Upload-Content-Type':p.media.type,'X-Upload-Content-Length':String(size)},body:JSON.stringify({snippet:{title:p.title,description:p.captions.youtube,categoryId:'22'},status:{privacyStatus:p.youtubePrivacy}})});
  const loc=res.headers.get('location'),u=new URL(loc||'https://invalid.invalid');
  if(u.origin!=='https://www.googleapis.com'&&u.origin!=='https://youtube.googleapis.com')throw fail('Google did not issue an expected upload URL.');
- const {body:b}=await request(u,{method:'PUT',headers:{...auth(t.access_token),'Content-Type':p.media.type,'Content-Length':String(size)},body:fs.createReadStream(file),duplex:'half'});
+ const {body:b}=await request(u,{method:'PUT',headers:{...auth(token),'Content-Type':p.media.type,'Content-Length':String(size)},body:fs.createReadStream(file),duplex:'half'});
  if(!b.id)throw new Error('Missing video ID');
- return submitted('https://www.youtube.com/watch?v='+encodeURIComponent(b.id),'YouTube accepted the upload; check its processing and visibility.');
+ return submitted('https://www.youtube.com/watch?v='+encodeURIComponent(b.id),'YouTube accepted the upload; check its processing and visibility.',String(b.id));
 }
 async function facebook(p,file){
  const page=id('FACEBOOK_PAGE_ID'),token=await facebookToken(),video=p.media.type.startsWith('video/');

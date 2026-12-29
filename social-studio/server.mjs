@@ -99,8 +99,8 @@ const server=http.createServer(async(req,res)=>{
    }
    if(m[2]==='revoke'){if(p.state!=='scheduled')throw err('Cannot recall a dispatched post.',409);p.state='draft';delete p.approvedAt;save();return response(res,200,p);}
    if(m[2]==='delete-published'){
-     const platform=b.platform,r=typeof platform==='string'&&['facebook','instagram'].includes(platform)?p.results?.[platform]:null;
-     if(!['submitted','partial','failed','deleted'].includes(p.state)||!['facebook','instagram'].includes(platform)||b.confirm!==true||!canDelete(platform,r))throw err('No eligible published item or explicit deletion confirmation.',409);
+       const platform=b.platform,r=typeof platform==='string'&&['facebook','instagram','youtube'].includes(platform)?p.results?.[platform]:null;
+       if(!['submitted','partial','failed','deleted'].includes(p.state)||!['facebook','instagram','youtube'].includes(platform)||b.confirm!==true||!canDelete(platform,r))throw err('No eligible published item or explicit deletion confirmation.',409);
      if(r.deletion?.status==='deleting'||r.deletion?.status==='unconfirmed')throw err('Previous deletion is pending or uncertain. Verify the official platform first.',409);
      addResult(p,platform,{deletion:{status:'deleting',at:new Date().toISOString()}});
      const result=await deletePublished(platform,r);
