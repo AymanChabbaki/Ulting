@@ -12,7 +12,7 @@ from ..auth import require_session
 from ..config import get_settings
 
 router = APIRouter(prefix="/api/social", dependencies=[Depends(require_session)])
-ALLOWED = re.compile(r"posts/[a-f0-9-]{36}(?:/(?:media|approve|revoke|delete))?\Z")
+ALLOWED = re.compile(r"posts/[a-f0-9-]{36}(?:/(?:media|approve|revoke|delete|delete-published))?\Z")
 
 
 @router.api_route("/{route:path}", methods=["GET", "POST"])
@@ -21,7 +21,7 @@ async def social_proxy(route: str, request: Request):
     secret = settings.social_gateway_secret
     if not secret:
         raise HTTPException(503, "Social Studio is not configured.")
-    valid = route in ("state", "new") or ALLOWED.fullmatch(route)
+    valid = route in ("state", "new", "verify/facebook") or ALLOWED.fullmatch(route)
     if not valid:
         raise HTTPException(404, "Unknown Social Studio route.")
     read = route == "state" or route.endswith("/media")

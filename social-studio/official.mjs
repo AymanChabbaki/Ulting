@@ -12,16 +12,62 @@ function ytCredentials(){try {const x=JSON.parse(fs.readFileSync(data(),'utf8'))
 export function connections(){return {youtube:{configured:!!ytCredentials(),method:'YouTube Data API v3'},facebook:{configured:!!(id('FACEBOOK_PAGE_ID')&&env('FACEBOOK_PAGE_TOKEN')),method:'Meta Graph API'},instagram:{configured:!!(id('INSTAGRAM_ACCOUNT_ID')&&env('INSTAGRAM_ACCESS_TOKEN')),method:'Meta Instagram API'},tiktok:{configured:false,method:'Official TikTok Studio (manual)'},linkedin:{configured:false,method:'Official LinkedIn Page (manual; API access pending)'}}}
 export function canPublish(platform,p){if(!connections()[platform]?.configured)return false;return platform==='instagram'?p.media.type.startsWith('video/'):platform==='youtube'?p.media.type.startsWith('video/'):platform==='facebook'?(p.media.type.startsWith('video/')||(['image/jpeg','image/png'].includes(p.media.type)&&p.media.size<=10*1024*1024)):false;}
 function fail(message){return Object.assign(new Error(message),{definite:true});}
+function providerError(status,body){
+ const code=Number(body?.error?.code),sub=Number(body?.error?.error_subcode);
+ const suffix=' (HTTP '+status+(Number.isInteger(code)&&code>0?', code '+code:'')+(Number.isInteger(sub)&&sub>0?', subcode '+sub:'')+').';
+ if(status===401||code===190)return 'Authorization expired or invalid. Replace the access token and verify the account'+suffix;
+ if(status===403||[10,200,294].includes(code))return 'Permission denied. Check the app permissions and assigned account access'+suffix;
+ return 'Official API rejected request'+suffix+' Check account permissions and media requirements.';
+}
 async function request(url,options={}){
- const res=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(300000)});
+ const res=await fetch(url,{...options,redirect:'error',signal:options.signal||AbortSignal.timeout(300000)});
  let body={};try{body=await res.json();}catch{}
- if(!res.ok||body.error){if(res.status>=500)throw new Error('Platform server error');throw fail('Official API rejected request (HTTP '+res.status+'). Check account permissions, token expiry and media requirements.');}
+ if(!res.ok||body.error){if(res.status>=500)throw new Error('Platform server error');throw fail(providerError(res.status,body));}
  return {res,body};
 }
 const auth=token=>({Authorization:'Bearer '+token});
 const form=obj=>new URLSearchParams(obj);
 const api=(host,id,edge='')=>'https://'+host+'/'+graphVersion()+'/'+id+edge;
-const submitted=(url,note)=>({status:'submitted',url,note});
+const submitted=(url,note,externalId)=>({status:'submitted',url,note,externalId});
+async function facebookToken(){
+ const page=id('FACEBOOK_PAGE_ID'),token=env('FACEBOOK_PAGE_TOKEN');
+ if(!page||!token)throw fail('Facebook Page ID and access token are not configured.');
+ const {body}=await request(api('graph.facebook.com','me')+'?fields=id,name',{headers:auth(token),signal:AbortSignal.timeout(15000)});
+ if(String(body.id)!==page)throw fail('Facebook token is not for the configured Page. Generate a Page access token, not a personal user token.');
+ return token;
+}
+export async function verifyFacebook(){
+ try{await facebookToken();return {ok:true,note:'Facebook token matches the configured Page. Publishing permission still needs pages_manage_posts and pages_read_engagement.'};}
+ catch(e){return {ok:false,note:e.definite?e.message:'Facebook verification could not be completed. Check network connectivity.'};}
+}
+// Only immutable remote IDs from stored provider results are eligible.
+// Legacy results from earlier versions used a provider URL or exact receipt note.
+export function remoteId(platform,result){
+ if(!result)return '';
+ let value=result.externalId;
+ if(!value&&platform==='instagram')value=result.note?.match(/^Instagram accepted Reel ID (\d+); verify on the account\.$/)?.[1];
+ if(!value&&platform==='facebook')value=result.url?.match(/^https:\/\/www\.facebook\.com\/(\d+(?:_\d+)?)$/)?.[1];
+ if(platform==='instagram')return /^\d+$/.test(value||'')?value:'';
+ if(platform==='facebook')return /^\d+(?:_\d+)?$/.test(value||'')?value:'';
+ return '';
+}
+export function canDelete(platform,result){
+ if(!['facebook','instagram'].includes(platform)||result?.status!=='submitted'||!remoteId(platform,result))return false;
+ return platform==='facebook'?connections().facebook.configured:!!(id('INSTAGRAM_ACCOUNT_ID')&&(env('INSTAGRAM_DELETE_ACCESS_TOKEN')||env('INSTAGRAM_ACCESS_TOKEN')));
+}
+export async function deletePublished(platform,result){
+ if(!canDelete(platform,result))return {status:'failed',note:'Published item or deletion credentials unavailable.'};
+ const externalId=remoteId(platform,result);
+ try{
+  const token=platform==='facebook'?await facebookToken():(env('INSTAGRAM_DELETE_ACCESS_TOKEN')||env('INSTAGRAM_ACCESS_TOKEN'));
+  const {body}=await request(api('graph.facebook.com',externalId),{method:'DELETE',headers:auth(token),signal:AbortSignal.timeout(30000)});
+  if(body.success!==true)throw new Error('No explicit deletion confirmation');
+  if(body.deleted_id&&String(body.deleted_id)!==externalId)throw new Error('Unexpected deleted ID');
+  return {status:'deleted',note:'Platform confirmed deletion.',externalId};
+ }catch(e){
+  return {status:e.definite?'failed':'unconfirmed',note:e.definite?(platform==='instagram'?e.message+' Instagram deletion requires instagram_manage_contents with Facebook Login and access to the connected Page.':e.message):'Deletion outcome uncertain. Verify on the official platform before trying again.'};
+ }
+}
 async function youtube(p,file){
  const c=ytCredentials();if(!c)throw fail('YouTube OAuth is not configured.');
  const {body:t}=await request('https://oauth2.googleapis.com/token',{method:'POST',body:form({client_id:c.client_id,client_secret:c.client_secret||'',refresh_token:c.refresh_token,grant_type:'refresh_token'})});
@@ -37,14 +83,14 @@ async function youtube(p,file){
  return submitted('https://www.youtube.com/watch?v='+encodeURIComponent(b.id),'YouTube accepted the upload; check its processing and visibility.');
 }
 async function facebook(p,file){
- const page=id('FACEBOOK_PAGE_ID'),token=env('FACEBOOK_PAGE_TOKEN'),video=p.media.type.startsWith('video/');
+ const page=id('FACEBOOK_PAGE_ID'),token=await facebookToken(),video=p.media.type.startsWith('video/');
  if(!video&&!['image/jpeg','image/png'].includes(p.media.type))throw fail('Facebook photo upload requires JPG or PNG in this version.');
  if(!video&&p.media.size>10*1024*1024)throw fail('Facebook photos must not exceed 10 MB.');
  const fd=new FormData();fd.append('source',await fs.openAsBlob(file,{type:p.media.type}),p.media.name);
  fd.append(video?'description':'message',p.captions.facebook);if(video)fd.append('title',p.title);
  const {body:b}=await request(api(video?'graph-video.facebook.com':'graph.facebook.com',page,video?'/videos':'/photos'),{method:'POST',headers:auth(token),body:fd});
  if(!b.id&&!b.post_id)throw new Error('Missing Facebook post ID');
- return submitted('https://www.facebook.com/'+encodeURIComponent(b.post_id||b.id),'Meta accepted the Page upload; verify processing and public visibility.');
+ return submitted('https://www.facebook.com/'+encodeURIComponent(b.post_id||b.id),'Meta accepted the Page upload; verify processing and public visibility.',String(b.post_id||b.id));
 }
 async function instagram(p,file){
  if(!p.media.type.startsWith('video/'))throw fail('Instagram images require a publicly reachable image URL; use Meta Business Suite for local images.');
@@ -60,7 +106,7 @@ async function instagram(p,file){
   if(s.status_code==='FINISHED'){
    const {body:b}=await request(api('graph.facebook.com',account,'/media_publish'),{method:'POST',headers:auth(token),body:form({creation_id:c.id})});
    if(!b.id)throw new Error('Missing Instagram media ID');
-   return {status:'submitted',note:'Instagram accepted Reel ID '+b.id+'; verify on the account.'};
+   return {status:'submitted',externalId:String(b.id),note:'Instagram accepted Reel ID '+b.id+'; verify on the account.'};
   }if(['ERROR','EXPIRED'].includes(s.status_code))throw fail('Instagram could not process this Reel.');
   await wait(5000);
  }

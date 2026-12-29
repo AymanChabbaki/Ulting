@@ -4,6 +4,14 @@
  * never breaks the French view -- add its translation here.
  */
 const FR = {
+  "deleting": "Suppression en cours",
+  "deleted": "Supprimé",
+  "Delete on": "Supprimer sur",
+  "Publication deleted from the platform.": "Publication supprimée de la plateforme.",
+  "Deletion failed.": "La suppression a échoué.",
+  "Permanently delete this publication from the selected platform?": "Supprimer définitivement cette publication de la plateforme sélectionnée ?",
+  "Connection check completed.": "Vérification de la connexion terminée.",
+  "Check Facebook connection": "Vérifier la connexion Facebook",
   "Social Studio": "Social Studio",
   "Open Social Studio": "Ouvrir Social Studio",
   "Content publishing and scheduling": "Publication et planification des contenus",

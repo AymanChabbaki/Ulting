@@ -12,7 +12,7 @@ const key=createHash('sha256').update('ulting-social-v1:test-only').digest('hex'
 const headers={'X-Ulting-Social-Key':key};
 process.env.SOCIAL_PORT='4189';
 const {server}=await import('./server.mjs');
-const {connections,canPublish,publish}=await import('./official.mjs');
+const {connections,canPublish,publish,verifyFacebook,canDelete,deletePublished,remoteId}=await import('./official.mjs');
 let base;
 const req=(route,body)=>fetch(base+route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -30,6 +30,7 @@ test('approval, captions, media, scheduling, revoke and delete',async()=>{
  r=await req(url+'/approve',draft);assert.equal(r.status,200);assert.equal((await r.json()).state,'scheduled');
  r=await req(url,draft);assert.equal(r.status,409);
  r=await req(url+'/revoke',{});assert.equal(r.status,200);assert.equal((await r.json()).state,'draft');
+ r=await req(url+'/delete-published',{platform:'facebook',confirm:true});assert.equal(r.status,409);
  r=await req(url+'/delete',{});assert.equal(r.status,200);
  assert.equal((await (await fetch(base+'/api/state',{headers})).json()).posts.length,0);
  assert.equal((await fetch(base+'/api/state')).status,403);
@@ -63,6 +64,7 @@ test('official adapters use only official endpoints; no real network',async()=>{
     return json({id:'video1'});
    case 'graph-video.facebook.com':return json({id:'fb1'});
    case 'graph.facebook.com':
+    if(url.pathname.endsWith('/me'))return json({id:'123',name:'ULTEx'});
     if(url.pathname.endsWith('/media'))return json({id:'ig1',uri:'https://rupload.facebook.com/mock'});
     if(url.pathname.endsWith('/media_publish'))return json({id:'igpost'});
     return json({status_code:'FINISHED'});
@@ -71,7 +73,31 @@ test('official adapters use only official endpoints; no real network',async()=>{
   }
  };
  try{for(const platform of ['youtube','facebook','instagram'])assert.equal((await publish(platform,p,file)).status,'submitted');
-  assert.deepEqual(seen,['https://oauth2.googleapis.com','https://www.googleapis.com','https://www.googleapis.com','https://www.googleapis.com','https://graph-video.facebook.com','https://graph.facebook.com','https://rupload.facebook.com','https://graph.facebook.com','https://graph.facebook.com']);
+  assert.deepEqual(seen,['https://oauth2.googleapis.com','https://www.googleapis.com','https://www.googleapis.com','https://www.googleapis.com','https://graph.facebook.com','https://graph-video.facebook.com','https://graph.facebook.com','https://rupload.facebook.com','https://graph.facebook.com','https://graph.facebook.com']);
  }finally{globalThis.fetch=original;for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+test('Meta deletion uses exact saved IDs and requires explicit success',async()=>{
+ const old=globalThis.fetch,envs={FACEBOOK_PAGE_ID:'123',FACEBOOK_PAGE_TOKEN:'mock',INSTAGRAM_ACCOUNT_ID:'456',INSTAGRAM_ACCESS_TOKEN:'mock'};
+ const prev=Object.fromEntries(Object.keys(envs).map(k=>[k,process.env[k]]));Object.assign(process.env,envs);
+ const seen=[];let failMode=false;
+ globalThis.fetch=async(input,opts={})=>{
+  const u=new URL(input);seen.push([u.pathname,opts.method||'GET']);
+  if(u.pathname.endsWith('/me'))return new Response(JSON.stringify({id:'123'}));
+  if(failMode)return new Response(JSON.stringify({error:{code:190,error_subcode:463,message:'secret must not be exposed'}}),{status:401});
+  return new Response(JSON.stringify({success:true}));
+ };
+ try{
+  const legacy={status:'submitted',note:'Instagram accepted Reel ID 18136281859897012; verify on the account.'};
+  assert.equal(remoteId('instagram',legacy),'18136281859897012');
+  assert.equal(canDelete('instagram',{...legacy,status:'failed'}),false);
+  assert.equal(canDelete('facebook',{status:'submitted',url:'https://evil.example/123'}),false);
+  assert.equal((await verifyFacebook()).ok,true);
+  assert.equal((await deletePublished('instagram',legacy)).status,'deleted');
+  assert.equal((await deletePublished('facebook',{status:'submitted',externalId:'123_456'})).status,'deleted');
+  assert.ok(seen.some(([p,m])=>p.endsWith('/18136281859897012')&&m==='DELETE'));
+  assert.ok(seen.some(([p,m])=>p.endsWith('/123_456')&&m==='DELETE'));
+  failMode=true;const denied=await deletePublished('instagram',legacy);
+  assert.equal(denied.status,'failed');assert.match(denied.note,/190/);assert.doesNotMatch(denied.note,/secret must not/);
+ }finally{globalThis.fetch=old;for(const [k,v] of Object.entries(prev)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });
 test.after(async()=>{await new Promise(r=>server.close(r));await rm(process.env.DATA_DIR,{recursive:true,force:true});});
