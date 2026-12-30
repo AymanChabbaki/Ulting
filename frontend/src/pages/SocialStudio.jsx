@@ -119,7 +119,7 @@ export default function SocialStudio() {
                 {[...new Set([...p.platforms,...Object.keys(p.results||{})])].map(k=>{
                   const r=p.results?.[k], view=queueResult(k,r,p.state), label=platforms[k]?.[0]||k;
                   const liveResult=r?.status==="submitted"&&!["deleting","reported"].includes(r.deletion?.status);
-                  const canAuto=liveResult&&["facebook","youtube"].includes(k)&&r.deletion?.status!=="unconfirmed"&&["submitted","partial","failed","deleted"].includes(p.state);
+                  const canAuto=liveResult&&["facebook","youtube"].includes(k)&&r.deletion?.status!=="unconfirmed"&&view.status!=="not_found"&&["submitted","partial","failed","deleted"].includes(p.state);
                   return <div className="social-platform-row" key={k}>
                     <div className="social-platform-info">
                       <div className="social-platform-heading"><span className={`social-platform-symbol platform-${k}`} aria-hidden="true">{label.slice(0,2)}</span><strong>{label}</strong><span className={`social-post-state ${view.tone}`}>{t(view.status)}</span></div>
@@ -130,7 +130,7 @@ export default function SocialStudio() {
                       {r?.url&&r.status!=="deleted"&&r.deletion?.status!=="reported"&&<a className="btn social-compact" href={r.url} target="_blank" rel="noreferrer">{t("View post")} <ExternalLink size={13}/></a>}
                       {canAuto&&<button className="btn social-compact social-remove" disabled={busy} onClick={()=>removePublished(p,k)} aria-label={t("Delete on")+" "+label}>{t("Delete")}</button>}
                       {liveResult&&k==="youtube"&&<button className="btn social-compact" disabled={busy} onClick={()=>checkYoutubePost(p)}>{t("Check video")}</button>}
-                      {liveResult&&k==="youtube"&&["failed","not_found","unconfirmed"].includes(r.deletion?.status)&&<><a className="btn social-compact" href="https://studio.youtube.com/" target="_blank" rel="noreferrer">{t("Open YouTube Studio")} <ExternalLink size={13}/></a><button className="btn social-compact" disabled={busy} onClick={()=>recordManualRemoval(p,k)}>{t("Mark manually removed")}</button></>}
+                      {liveResult&&k==="youtube"&&(["failed","not_found","unconfirmed"].includes(r.deletion?.status)||["failed","not_found"].includes(r.verification?.status))&&<><a className="btn social-compact" href="https://studio.youtube.com/" target="_blank" rel="noreferrer">{t("Open YouTube Studio")} <ExternalLink size={13}/></a><button className="btn social-compact" disabled={busy} onClick={()=>recordManualRemoval(p,k)}>{t("Mark manually removed")}</button></>}
                       {liveResult&&k==="instagram"&&<><a className="btn social-compact" href="https://www.instagram.com/ult.ex/" target="_blank" rel="noreferrer">{t("Delete on Instagram (manual)")} <ExternalLink size={13}/></a><button className="btn social-compact" disabled={busy} onClick={()=>recordManualRemoval(p,k)}>{t("Mark manually removed")}</button></>}
                       {liveResult&&k==="tiktok"&&<><button className="btn social-compact" disabled={busy} onClick={()=>action(()=>post("/posts/"+p.id+"/tiktok-status"),t("TikTok status checked."))}>{t("Check TikTok post status")}</button><button className="btn social-compact" disabled={busy} onClick={()=>setTikTokRemoval(p)}>{t("Delete on TikTok (manual)")}</button></>}
                       {p.state==="scheduled"&&p.mode==="manual"&&<button className="btn social-compact" onClick={()=>setHandoff({p,k})}>{t("Prepare")}</button>}
