@@ -52,3 +52,54 @@ worker data directory via a secure authorized connection.
 
 The isolated YouTube deletion unit test uses fake credentials and mocked HTTP:
 `node --test social-studio/youtube-delete.test.mjs`.
+
+## TikTok Business Accounts API (ULTEx Social Studio)
+
+App ID: 7724732023017275399. This uses the approved Business Accounts API,
+not the advertiser authorization flow or the separate Content Posting API.
+Only @ul.tex is authorized. The worker verifies the username before publishing,
+refreshes the token privately, and sends MP4/MOV videos or JPG/WebP single photos
+(up to 20 MB for photos). Posts are public, own-brand promotions only; the
+reviewer must explicitly confirm this before approving live scheduling.
+The provider may reject invalid dimensions, codecs or duration.
+
+On production, add the actual TikTok app secret to the existing ignored
+`social-studio/private/.env` using an editor (do not paste it in chat, Git, or a command):
+
+```dotenv
+TIKTOK_APP_SECRET=<secret from TikTok Business API app details>
+```
+
+Rebuild the services after pushing/pulling the code, then run interactively:
+
+```bash
+docker compose up -d --build
+docker compose exec social-studio node authorize-tiktok.mjs authorize
+```
+
+Open the printed URL in a browser logged in to @ul.tex, review and approve the
+requested account-identification and video.publish scopes, and paste the full
+redirected address into that same terminal (not chat). The one-time code is
+exchanged server-side and the username checked before storing tokens. Then:
+
+```bash
+docker compose exec social-studio node authorize-tiktok.mjs property-add
+docker compose exec social-studio node authorize-tiktok.mjs property-verify
+```
+
+The approved URL prefix is https://reports.ultex.ma/tiktok-media/. The helper
+installs an exact public verification proof within this prefix. The frontend
+proxies only that prefix to the worker; ordinary private media and API endpoints
+remain authenticated. Signed media URLs expire after one hour and only serve
+the approved TikTok post. Verify HTTPS and do not bypass certificate warnings.
+If property-add says the property already exists, inspect the existing property
+with the TikTok portal/API and verify rather than deleting or recreating it.
+
+Open Social Studio > Accounts & setup > Check TikTok connection. Once verified,
+create a new draft, select TikTok, review the content and confirmation, and
+explicitly approve live publishing. Use Check TikTok post status on the receipt;
+submission does not mean public visibility. No automatic test post is sent.
+TikTok post deletion is not implemented.
+
+Mocked standalone unit test (no live network):
+`node --test social-studio/tiktok.test.mjs`.

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {configured as tiktokConfigured,supportsTikTok,publishTikTok} from './tiktok.mjs';
 import fsp from 'node:fs/promises';
 import {setTimeout as wait} from 'node:timers/promises';
 import path from 'node:path';
@@ -9,8 +10,8 @@ const data=()=>path.join(process.env.DATA_DIR||path.join(root,'private','data'),
 const graphVersion=()=>/^v\d+\.\d+$/.test(env('META_GRAPH_VERSION'))?env('META_GRAPH_VERSION'):'v27.0';
 const id=n=>/^\d+$/.test(env(n))?env(n):'';
 function ytCredentials(){try {const x=JSON.parse(fs.readFileSync(data(),'utf8'));return x.client_id&&x.refresh_token?x:null;}catch{return null;}}
-export function connections(){return {youtube:{configured:!!ytCredentials(),method:'YouTube Data API v3'},facebook:{configured:!!(id('FACEBOOK_PAGE_ID')&&env('FACEBOOK_PAGE_TOKEN')),method:'Meta Graph API'},instagram:{configured:!!(id('INSTAGRAM_ACCOUNT_ID')&&env('INSTAGRAM_ACCESS_TOKEN')),method:'Meta Instagram API'},tiktok:{configured:false,method:'Official TikTok Studio (manual)'},linkedin:{configured:false,method:'Official LinkedIn Page (manual; API access pending)'}}}
-export function canPublish(platform,p){if(!connections()[platform]?.configured)return false;return platform==='instagram'?p.media.type.startsWith('video/'):platform==='youtube'?p.media.type.startsWith('video/'):platform==='facebook'?(p.media.type.startsWith('video/')||(['image/jpeg','image/png'].includes(p.media.type)&&p.media.size<=10*1024*1024)):false;}
+export function connections(){return {youtube:{configured:!!ytCredentials(),method:'YouTube Data API v3'},facebook:{configured:!!(id('FACEBOOK_PAGE_ID')&&env('FACEBOOK_PAGE_TOKEN')),method:'Meta Graph API'},instagram:{configured:!!(id('INSTAGRAM_ACCOUNT_ID')&&env('INSTAGRAM_ACCESS_TOKEN')),method:'Meta Instagram API'},tiktok:{configured:tiktokConfigured(),method:'TikTok Business Accounts API'},linkedin:{configured:false,method:'Official LinkedIn Page (manual; API access pending)'}}}
+export function canPublish(platform,p){if(!connections()[platform]?.configured)return false;return platform==='tiktok'?supportsTikTok(p):platform==='instagram'?p.media.type.startsWith('video/'):platform==='youtube'?p.media.type.startsWith('video/'):platform==='facebook'?(p.media.type.startsWith('video/')||(['image/jpeg','image/png'].includes(p.media.type)&&p.media.size<=10*1024*1024)):false;}
 function fail(message){return Object.assign(new Error(message),{definite:true});}
 function providerError(status,body){
  const code=Number(body?.error?.code),sub=Number(body?.error?.error_subcode);
@@ -134,6 +135,6 @@ async function instagram(p,file){
 }
 export async function publish(platform,p,file){
  if(!canPublish(platform,p))return {status:'needs_action',note:'Not configured for direct publishing, or this media type requires manual posting.'};
- try{return await ({youtube,facebook,instagram})[platform](p,file);}
+ try{return await ({youtube,facebook,instagram,tiktok:publishTikTok})[platform](p,file);}
  catch(e){return {status:e.definite?'failed':'unconfirmed',note:e.definite?e.message:'Upload outcome uncertain. Check the official platform before trying again.'};}
 }

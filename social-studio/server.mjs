@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
+import {validMedia,verifyTikTok,checkTikTokStatus,proofFile} from './tiktok.mjs';
 import {connections,canPublish,publish,verifyFacebook,canDelete,deletePublished} from './official.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
@@ -39,7 +40,7 @@ function validate(p,b,strict=true){
   const captions={};for(const x of platforms){captions[x]=clean(b.captions?.[x],x==='youtube'?5000:2200);if(strict&&!captions[x])throw err('Enter a caption for '+x);}
   const when=new Date(b.when);
   if(!b.when||!Number.isFinite(+when))throw err('Choose a valid scheduled time.');
-  return {title,platforms,captions,when:when.toISOString(),youtubePrivacy:['private','unlisted','public'].includes(b.youtubePrivacy)?b.youtubePrivacy:'private'};
+  return {title,platforms,captions,when:when.toISOString(),tiktokPublic:b.tiktokPublic===true,youtubePrivacy:['private','unlisted','public'].includes(b.youtubePrivacy)?b.youtubePrivacy:'private'};
 }
 function addResult(p,x,v){p.results[x]={...p.results[x],...v};save();}
 function summarize(p){const arr=Object.values(p.results);if(arr.some(x=>['sending','pending'].includes(x.status)))return;
@@ -66,7 +67,22 @@ function trusted(req){const v=req.headers['x-ulting-social-key'];return !!expect
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://'+host+':'+port), route=u.pathname;
+  // The only public worker routes are narrowly scoped TikTok proof and signed media.
+  if(route.startsWith('/tiktok-media/')){
+   if(!['GET','HEAD'].includes(req.method))throw err('Method not allowed.',405);
+   const proof=route.match(/^\/tiktok-media\/([A-Za-z0-9_-]+\.txt)$/);
+   if(proof){let v;try{v=JSON.parse(await fsp.readFile(proofFile(),'utf8'));}catch{}if(!v||v.name!==proof[1]||typeof v.value!=='string')throw err('Not found.',404);res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});return res.end(req.method==='HEAD'?undefined:v.value);}
+   const m=route.match(/^\/tiktok-media\/([a-f0-9-]{36})\/(\d{10})\/([a-f0-9]{64})\/([a-f0-9-]{36}\.(?:mp4|mov|jpg|jpeg|webp))$/);
+   if(!m||!validMedia(m[1],m[2],m[3]))throw err('Not found.',404);
+   const p=find(m[1]);if(!p||p.media.stored!==m[4]||p.mode!=='live'||!p.tiktokPublic||!['sending','submitted'].includes(p.results?.tiktok?.status))throw err('Not found.',404);
+   const file=mediaFile(p),size=(await fsp.stat(file)).size;
+   const headers={'Content-Type':p.media.type,'Content-Length':size,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Accept-Ranges':'bytes'};
+   let start=0,end=size-1,status=200;const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+   if(range){start=Number(range[1]);end=range[2]?Math.min(Number(range[2]),size-1):size-1;if(start>=size||start>end){res.writeHead(416,{'Content-Range':'bytes */'+size});return res.end();}status=206;headers['Content-Range']='bytes '+start+'-'+end+'/'+size;headers['Content-Length']=end-start+1;}
+   res.writeHead(status,headers);if(req.method==='HEAD')return res.end();const stream=fs.createReadStream(file,{start,end});stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());return stream.pipe(res);
+  }
   if(!trusted(req))throw err('Not authorized',403);
+  if(route==='/api/verify/tiktok'&&req.method==='POST')return response(res,200,await verifyTikTok());
   if(route==='/api/verify/facebook'&&req.method==='POST')return response(res,200,await verifyFacebook());
   if(route==='/api/state'&&req.method==='GET')return response(res,200,{posts,live,configured:Object.values(connections()).some(c=>c.configured),connections:connections(),timezone:'Africa/Casablanca'});
   if(route==='/api/new'&&req.method==='POST'){
@@ -77,7 +93,7 @@ const server=http.createServer(async(req,res)=>{
    const p={id,title:name.replace(/\.[^.]+$/,'').slice(0,100),media:{name,stored,type:types[ext],size},state:'draft',platforms:['facebook','instagram','tiktok',...(types[ext].startsWith('video/')?['youtube']:[])],captions:{},when:new Date(Date.now()+3600000).toISOString(),youtubePrivacy:'private',created:new Date().toISOString(),results:{}};
    posts.unshift(p);save();return response(res,201,p);
   }
-  const m=route.match(/^\/api\/posts\/([^/]+)(?:\/(media|approve|revoke|delete|delete-published))?$/);
+  const m=route.match(/^\/api\/posts\/([^/]+)(?:\/(media|approve|revoke|delete|delete-published|tiktok-status))?$/);
   if(m&&safeId(m[1])){
    const p=find(m[1]);if(!p)throw err('Post not found.',404);
    if(m[2]==='media'&&req.method==='GET'){
@@ -94,10 +110,11 @@ const server=http.createServer(async(req,res)=>{
    const b=await json(req);
    if(!m[2]){if(!editable(p))throw err('Return to draft before editing.',409);Object.assign(p,validate(p,b,false));save();return response(res,200,p);}
    if(m[2]==='approve'){if(!editable(p))throw err('Already approved.',409);const next=validate(p,b);if(new Date(next.when)<new Date(Date.now()-60000))throw err('Schedule a future time.');
-     if(b.mode==='live'&&!live)throw err('Live publishing is disabled.');if(b.mode==='live'&&b.consent!==true)throw err('Confirm live publishing.');if(b.mode==='live'&&next.platforms.some(x=>!canPublish(x,p)))throw err('All selected platforms must support this media type and have official credentials configured. Select only direct platforms for live publishing; schedule other accounts manually.');
+     if(b.mode==='live'&&next.platforms.includes('tiktok')&&!next.tiktokPublic)throw err('Confirm public TikTok posting and own-brand disclosure.');if(b.mode==='live'&&!live)throw err('Live publishing is disabled.');if(b.mode==='live'&&b.consent!==true)throw err('Confirm live publishing.');if(b.mode==='live'&&next.platforms.some(x=>!canPublish(x,p)))throw err('All selected platforms must support this media type and have official credentials configured. Select only direct platforms for live publishing; schedule other accounts manually.');
      Object.assign(p,next,{mode:b.mode==='live'?'live':'manual',state:'scheduled',integration:'official',approvedAt:new Date().toISOString()});save();return response(res,200,p);
    }
    if(m[2]==='revoke'){if(p.state!=='scheduled')throw err('Cannot recall a dispatched post.',409);p.state='draft';delete p.approvedAt;save();return response(res,200,p);}
+   if(m[2]==='tiktok-status'){if(p.results?.tiktok?.status!=='submitted')throw err('No TikTok submission to check.',409);try{const result=await checkTikTokStatus(p.results.tiktok);addResult(p,'tiktok',result);summarize(p);return response(res,200,{ok:true,result});}catch(e){throw err(e.definite?e.message:'TikTok status could not be checked.',503);}}
    if(m[2]==='delete-published'){
        const platform=b.platform,r=typeof platform==='string'&&['facebook','instagram','youtube'].includes(platform)?p.results?.[platform]:null;
        if(!['submitted','partial','failed','deleted'].includes(p.state)||!['facebook','instagram','youtube'].includes(platform)||b.confirm!==true||!canDelete(platform,r))throw err('No eligible published item or explicit deletion confirmation.',409);

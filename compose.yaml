@@ -52,6 +52,8 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+      social-studio:
+        condition: service_started
     ports:
       # Reachable by the existing nginx-proxy through the host bridge only.
       - "172.17.0.1:8310:80"

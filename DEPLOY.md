@@ -131,6 +131,6 @@ and open `/social`. Verify credentials against the official platform accounts.
 With live publishing disabled, create an image draft and approve it manually;
 confirm nothing is posted. Enable `SOCIAL_LIVE_PUBLISH=true` in the private
 .env only after checking credentials and obtaining publication approval.
-A new explicit live approval is required for each item. TikTok and LinkedIn
-remain manual calendar handoffs; Instagram automatic publishing supports video
-Reels only. Credential presence does not establish token validity.
+A new explicit live approval is required for each item. LinkedIn remains a manual calendar handoff; Instagram automatic publishing supports video
+Reels only. TikTok direct publishing becomes available after account authorization
+and URL property verification (see social-studio/README.md). Credential presence does not establish token validity.
