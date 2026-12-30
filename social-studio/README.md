@@ -99,7 +99,13 @@ Open Social Studio > Accounts & setup > Check TikTok connection. Once verified,
 create a new draft, select TikTok, review the content and confirmation, and
 explicitly approve live publishing. Use Check TikTok post status on the receipt;
 submission does not mean public visibility. No automatic test post is sent.
-TikTok post deletion is not implemented.
+TikTok Business Accounts API does not expose a published-post deletion endpoint.
+Use **Delete on TikTok (manual)** to open the exact post (or profile until
+its ID is resolved) and remove it in TikTok. After resolving the post ID,
+Social Studio can record your explicit manual removal report, but the remote
+status remains submitted and the report is not API-verified. No remote
+delete is attempted. The separate TikTok for Developers video.manage scope
+is documented but is not exposed in the current Business app.
 
 Mocked standalone unit test (no live network):
 `node --test social-studio/tiktok.test.mjs`.

@@ -12,7 +12,7 @@ from ..auth import require_session
 from ..config import get_settings
 
 router = APIRouter(prefix="/api/social", dependencies=[Depends(require_session)])
-ALLOWED = re.compile(r"posts/[a-f0-9-]{36}(?:/(?:media|approve|revoke|delete|delete-published|tiktok-status))?\Z")
+ALLOWED = re.compile(r"posts/[a-f0-9-]{36}(?:/(?:media|approve|revoke|delete|delete-published|tiktok-status|tiktok-manual-removal))?\Z")
 
 
 @router.api_route("/{route:path}", methods=["GET", "POST"])

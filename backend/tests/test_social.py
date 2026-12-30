@@ -29,6 +29,8 @@ class SocialGatewayTest(unittest.TestCase):
             self.assertEqual(self.client.get("/api/social/unknown").status_code, 404)
             self.assertEqual(self.client.get("/api/social/new").status_code, 405)
             self.assertEqual(self.client.get("/api/social/verify/facebook").status_code, 405)
+            self.assertEqual(self.client.get("/api/social/posts/00000000-0000-0000-0000-000000000000/tiktok-manual-removal").status_code, 405)
+            self.assertEqual(self.client.post("/api/social/posts/00000000-0000-0000-0000-000000000000/tiktok-manual-removal", headers={"Origin": "https://example.com"}).status_code, 403)
             self.assertEqual(self.client.post("/api/social/posts/00000000-0000-0000-0000-000000000000/delete-published", headers={"Origin": "https://example.com"}).status_code, 403)
 
     def test_missing_gateway_secret_fails_closed(self):

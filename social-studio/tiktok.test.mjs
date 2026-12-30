@@ -26,7 +26,7 @@ test('signed links expire and cannot be tampered with; only approved account is 
  };
  try{
   await assert.rejects(()=>publishTikTok({...p,tiktokPublic:false}),/Approve public/);
-  const result=await publishTikTok(p);assert.equal(result.externalId,'mock-receipt');assert.equal(result.status,'submitted');assert.match((await checkTikTokStatus(result)).note,/completed processing/);
+  const result=await publishTikTok(p);assert.equal(result.externalId,'mock-receipt');assert.equal(result.status,'submitted');const status=await checkTikTokStatus(result);assert.match(status.note,/completed processing/);assert.equal(status.postId,'123456');assert.equal(status.url,'https://www.tiktok.com/@ul.tex/video/123456');assert.equal((await checkTikTokStatus(result,'image/jpeg')).url,'https://www.tiktok.com/@ul.tex/photo/123456');
   username='other-account';await assert.rejects(()=>publishTikTok(p),/not @ul.tex/);
   assert.equal(calls.filter(x=>x.endsWith('/video/publish/')).length,1);
  }finally{globalThis.fetch=original;await rm(dir,{recursive:true,force:true});}

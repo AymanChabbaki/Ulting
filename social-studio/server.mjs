@@ -93,7 +93,7 @@ const server=http.createServer(async(req,res)=>{
    const p={id,title:name.replace(/\.[^.]+$/,'').slice(0,100),media:{name,stored,type:types[ext],size},state:'draft',platforms:['facebook','instagram','tiktok',...(types[ext].startsWith('video/')?['youtube']:[])],captions:{},when:new Date(Date.now()+3600000).toISOString(),youtubePrivacy:'private',created:new Date().toISOString(),results:{}};
    posts.unshift(p);save();return response(res,201,p);
   }
-  const m=route.match(/^\/api\/posts\/([^/]+)(?:\/(media|approve|revoke|delete|delete-published|tiktok-status))?$/);
+  const m=route.match(/^\/api\/posts\/([^/]+)(?:\/(media|approve|revoke|delete|delete-published|tiktok-status|tiktok-manual-removal))?$/);
   if(m&&safeId(m[1])){
    const p=find(m[1]);if(!p)throw err('Post not found.',404);
    if(m[2]==='media'&&req.method==='GET'){
@@ -114,7 +114,14 @@ const server=http.createServer(async(req,res)=>{
      Object.assign(p,next,{mode:b.mode==='live'?'live':'manual',state:'scheduled',integration:'official',approvedAt:new Date().toISOString()});save();return response(res,200,p);
    }
    if(m[2]==='revoke'){if(p.state!=='scheduled')throw err('Cannot recall a dispatched post.',409);p.state='draft';delete p.approvedAt;save();return response(res,200,p);}
-   if(m[2]==='tiktok-status'){if(p.results?.tiktok?.status!=='submitted')throw err('No TikTok submission to check.',409);try{const result=await checkTikTokStatus(p.results.tiktok);addResult(p,'tiktok',result);summarize(p);return response(res,200,{ok:true,result});}catch(e){throw err(e.definite?e.message:'TikTok status could not be checked.',503);}}
+   if(m[2]==='tiktok-status'){if(p.results?.tiktok?.status!=='submitted')throw err('No TikTok submission to check.',409);try{const result=await checkTikTokStatus(p.results.tiktok,p.media.type);addResult(p,'tiktok',result);summarize(p);return response(res,200,{ok:true,result});}catch(e){throw err(e.definite?e.message:'TikTok status could not be checked.',503);}}
+   if(m[2]==='tiktok-manual-removal'){
+     const r=p.results?.tiktok;
+     if(r?.status!=='submitted'||!/^\d+$/.test(r.postId||'')||b.confirm!==true)throw err('A resolved TikTok post ID and explicit manual-removal confirmation are required.',409);
+     // This is a user attestation, NOT a remote deletion or an API confirmation.
+     addResult(p,'tiktok',{deletion:{status:'reported',note:'Removal reported by the user on TikTok; not verified by the API.',at:new Date().toISOString()}});
+     return response(res,200,{ok:true});
+   }
    if(m[2]==='delete-published'){
        const platform=b.platform,r=typeof platform==='string'&&['facebook','instagram','youtube'].includes(platform)?p.results?.[platform]:null;
        if(!['submitted','partial','failed','deleted'].includes(p.state)||!['facebook','instagram','youtube'].includes(platform)||b.confirm!==true||!canDelete(platform,r))throw err('No eligible published item or explicit deletion confirmation.',409);
