@@ -4,6 +4,19 @@
  * never breaks the French view -- add its translation here.
  */
 const FR = {
+  "not_found": "Introuvable",
+  "Check YouTube deletion authorization": "Vérifier l’autorisation de suppression YouTube",
+  "Check YouTube video": "Vérifier la vidéo YouTube",
+  "YouTube video ownership verified.": "Propriété de la vidéo YouTube vérifiée.",
+  "YouTube OAuth and the approved channel are verified for deletion.": "Autorisation OAuth et chaîne YouTube vérifiées pour la suppression.",
+  "YouTube did not return this video ID. It may already be removed or inaccessible. No deletion was sent. Check the exact video in YouTube Studio.": "Vidéo introuvable sur YouTube. Elle a peut-être déjà été supprimée ou est inaccessible. Aucune suppression envoyée. Vérifiez la vidéo dans YouTube Studio.",
+  "YouTube verified that this video belongs to the approved channel; deletion is available.": "YouTube confirme que cette vidéo appartient à la chaîne autorisée ; la suppression est disponible.",
+  "YouTube could not verify this video belongs to the approved channel. No deletion was sent.": "YouTube n’a pas confirmé que cette vidéo appartient à la chaîne autorisée. Aucune suppression envoyée.",
+  "Open YouTube Studio": "Ouvrir YouTube Studio",
+  "Delete on Instagram (manual)": "Supprimer sur Instagram (manuellement)",
+  "Confirm that you already removed this exact post on the official platform? This records your report only.": "Confirmez-vous avoir déjà supprimé cette publication sur la plateforme officielle ? Seule votre déclaration sera enregistrée.",
+  "Manual removal recorded; not API verified.": "Suppression manuelle déclarée, non vérifiée par API.",
+  "Removal reported by the user on the official platform; not verified by the API.": "Suppression déclarée par l’utilisateur sur la plateforme officielle, non vérifiée par API.",
   "deleting": "Suppression en cours",
   "deleted": "Supprimé",
   "Delete on": "Supprimer sur",

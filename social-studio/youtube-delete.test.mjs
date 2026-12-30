@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,unlink,rmdir} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {remoteId,canDelete,deletePublished} from './official.mjs';
+import {remoteId,canDelete,deletePublished,verifyYoutube,checkYoutubeVideo} from './official.mjs';
 
 test('YouTube deletion verifies remote ID, channel and explicit 204; never makes a real network request',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'ultex-yt-delete-'));
@@ -40,10 +40,13 @@ test('YouTube deletion verifies remote ID, channel and explicit 204; never makes
   assert.equal(remoteId('youtube',{externalId:'bad/path'}),'');
   assert.equal(canDelete('youtube',legacy),true);
   assert.equal(canDelete('youtube',{...legacy,status:'failed'}),false);
+  assert.equal(canDelete('youtube',{...legacy,deletion:{status:'reported'}}),false);
+  assert.equal((await verifyYoutube()).ok,true);
+  assert.equal((await checkYoutubeVideo(explicit)).status,'available');
   assert.equal((await deletePublished('youtube',legacy)).status,'deleted');
   assert.equal(deletes(),1);
   scope='https://www.googleapis.com/auth/youtube.upload';
-  assert.match((await deletePublished('youtube',explicit)).note,/lacks a deletion-capable scope/);
+  assert.match((await deletePublished('youtube',explicit)).note,/lacks a verified deletion-capable scope/);
   assert.equal(deletes(),1);
   scope='https://www.googleapis.com/auth/youtube.force-ssl';channel='UCwrong';
   assert.match((await deletePublished('youtube',explicit)).note,/does not match/);
@@ -52,11 +55,12 @@ test('YouTube deletion verifies remote ID, channel and explicit 204; never makes
   assert.match((await deletePublished('youtube',explicit)).note,/could not verify/);
   assert.equal(deletes(),1);
   owner='UCapproved';found=false;
-  assert.equal((await deletePublished('youtube',explicit)).status,'failed');
+  assert.equal((await checkYoutubeVideo(explicit)).status,'not_found');
+  assert.equal((await deletePublished('youtube',explicit)).status,'not_found');
   assert.equal(deletes(),1);
   found=true;status=403;
   const denied=await deletePublished('youtube',explicit);
-  assert.equal(denied.status,'failed');assert.match(denied.note,/youtube.force-ssl/);assert.doesNotMatch(denied.note,/secret provider body/);
+  assert.equal(denied.status,'failed');assert.match(denied.note,/Permission denied/);assert.doesNotMatch(denied.note,/secret provider body/);
   status=200;
   assert.equal((await deletePublished('youtube',explicit)).status,'unconfirmed');
   networkFail=true;

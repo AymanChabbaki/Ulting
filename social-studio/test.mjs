@@ -11,6 +11,8 @@ process.env.SOCIAL_GATEWAY_SECRET='test-only';
 const key=createHash('sha256').update('ulting-social-v1:test-only').digest('hex');
 const headers={'X-Ulting-Social-Key':key};
 process.env.SOCIAL_PORT='4189';
+const savedPostId='11111111-2222-4333-8444-555555555555';
+await writeFile(path.join(process.env.DATA_DIR,'posts.json'),JSON.stringify([{id:savedPostId,state:'submitted',results:{youtube:{status:'submitted',externalId:'BTKjugbbouI'},instagram:{status:'submitted',externalId:'18136281859897012'}}}]));
 const {server}=await import('./server.mjs');
 const {connections,canPublish,publish,verifyFacebook,canDelete,deletePublished,remoteId}=await import('./official.mjs');
 let base;
@@ -33,9 +35,19 @@ test('approval, captions, media, scheduling, revoke and delete',async()=>{
  r=await req(url+'/delete-published',{platform:'facebook',confirm:true});assert.equal(r.status,409);
  r=await req(url+'/delete-published',{platform:'youtube',confirm:true});assert.equal(r.status,409);
  r=await req(url+'/delete',{});assert.equal(r.status,200);
- assert.equal((await (await fetch(base+'/api/state',{headers})).json()).posts.length,0);
+ assert.equal((await (await fetch(base+'/api/state',{headers})).json()).posts.length,1);
  assert.equal((await fetch(base+'/api/state')).status,403);
  assert.equal((await fetch(base+'/api/state',{headers:{'X-Ulting-Social-Key':'bad'}})).status,403);
+});
+test('manual removals require explicit confirmation and never claim API deletion',async()=>{
+ const url='/api/posts/'+savedPostId;
+ assert.equal((await req(url+'/delete-published',{platform:'instagram',confirm:true})).status,409);
+ assert.equal((await req(url+'/manual-removal',{platform:'instagram'})).status,409);
+ assert.equal((await req(url+'/manual-removal',{platform:'facebook',confirm:true})).status,409);
+ for(const platform of ['instagram','youtube'])assert.equal((await req(url+'/manual-removal',{platform,confirm:true})).status,200);
+ const record=(await (await fetch(base+'/api/state',{headers})).json()).posts.find(x=>x.id===savedPostId);
+ for(const platform of ['instagram','youtube']){assert.equal(record.results[platform].status,'submitted');assert.equal(record.results[platform].deletion.status,'reported');}
+ assert.equal((await req(url+'/delete-published',{platform:'youtube',confirm:true})).status,409);
 });
 test('official integrations keep restricted platforms manual',()=>{
  assert.equal(connections().tiktok.configured,false);
@@ -77,7 +89,7 @@ test('official adapters use only official endpoints; no real network',async()=>{
   assert.deepEqual(seen,['https://oauth2.googleapis.com','https://www.googleapis.com','https://www.googleapis.com','https://www.googleapis.com','https://graph.facebook.com','https://graph-video.facebook.com','https://graph.facebook.com','https://rupload.facebook.com','https://graph.facebook.com','https://graph.facebook.com']);
  }finally{globalThis.fetch=original;for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });
-test('Meta deletion uses exact saved IDs and requires explicit success',async()=>{
+test('Facebook deletion uses exact saved IDs; Instagram deletion remains manual',async()=>{
  const old=globalThis.fetch,envs={FACEBOOK_PAGE_ID:'123',FACEBOOK_PAGE_TOKEN:'mock',INSTAGRAM_ACCOUNT_ID:'456',INSTAGRAM_ACCESS_TOKEN:'mock'};
  const prev=Object.fromEntries(Object.keys(envs).map(k=>[k,process.env[k]]));Object.assign(process.env,envs);
  const seen=[];let failMode=false;
@@ -93,11 +105,12 @@ test('Meta deletion uses exact saved IDs and requires explicit success',async()=
   assert.equal(canDelete('instagram',{...legacy,status:'failed'}),false);
   assert.equal(canDelete('facebook',{status:'submitted',url:'https://evil.example/123'}),false);
   assert.equal((await verifyFacebook()).ok,true);
-  assert.equal((await deletePublished('instagram',legacy)).status,'deleted');
+  assert.equal(canDelete('instagram',legacy),false);
+  assert.equal((await deletePublished('instagram',legacy)).status,'failed');
   assert.equal((await deletePublished('facebook',{status:'submitted',externalId:'123_456'})).status,'deleted');
-  assert.ok(seen.some(([p,m])=>p.endsWith('/18136281859897012')&&m==='DELETE'));
+  assert.ok(!seen.some(([p,m])=>p.endsWith('/18136281859897012')&&m==='DELETE'));
   assert.ok(seen.some(([p,m])=>p.endsWith('/123_456')&&m==='DELETE'));
-  failMode=true;const denied=await deletePublished('instagram',legacy);
+  failMode=true;const denied=await deletePublished('facebook',{status:'submitted',externalId:'123_456'});
   assert.equal(denied.status,'failed');assert.match(denied.note,/190/);assert.doesNotMatch(denied.note,/secret must not/);
  }finally{globalThis.fetch=old;for(const [k,v] of Object.entries(prev)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });

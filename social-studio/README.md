@@ -20,13 +20,12 @@ retrying the upload. Generate a Page access token for the ULTEx Page with
 it in the private server .env as `FACEBOOK_PAGE_TOKEN`. Never commit tokens.
 Recreate the worker after changing environment variables.
 
-Published Meta and YouTube results now retain the official remote ID and permit explicit,
+Published Facebook and YouTube results retain the official remote ID and permit explicit,
 per-destination removal; existing receipts are migrated on demand. The original
 media and queue history are retained. A deletion without explicit API success is
-not marked deleted. Instagram requires Facebook Login, access to the connected
-Page, `instagram_basic` and `instagram_manage_contents`. Optionally configure a
-dedicated `INSTAGRAM_DELETE_ACCESS_TOKEN`; otherwise the publishing token is used.
-A permission failure must be fixed in Meta before retrying. LinkedIn's Posts API
+not marked deleted. Instagram deletion is manual: open @ult.ex and record removal
+only after deleting the exact post on Instagram. That record is not API verified.
+Instagram publishing is unchanged. LinkedIn's Posts API
 supports DELETE for a known post URN with appropriate organization access, but
 remains manual until the app receives Community Management access and OAuth is
 implemented.
@@ -40,7 +39,11 @@ original media and queue history remain available. Upload-only authorization
 `https://www.googleapis.com/auth/youtube.force-ssl` (or an existing eligible
 `youtube` scope), save the refreshed OAuth credentials to the private data
 file, and never commit them. If the video was removed outside Social Studio or
-is inaccessible, no deletion is attempted until ownership can be verified.
+is inaccessible, no deletion is attempted. The queue's Check YouTube video action
+distinguishes a missing ID from a channel or authorization error. The Accounts
+tab verifies the deletion scope and approved channel without modifying videos.
+If the video was manually removed, record that fact separately; it is not an API
+confirmed deletion. Never bypass the ownership check.
 
 To renew the existing desktop OAuth grant, deliberately run
 `node social-studio/authorize-youtube.mjs` on the PC with the private OAuth

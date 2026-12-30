@@ -55,32 +55,47 @@ export function remoteId(platform,result){
  return '';
 }
 export function canDelete(platform,result){
- if(!['facebook','instagram','youtube'].includes(platform)||result?.status!=='submitted'||!remoteId(platform,result))return false;
+ if(!['facebook','youtube'].includes(platform)||result?.status!=='submitted'||result?.deletion?.status==='reported'||!remoteId(platform,result))return false;
  if(platform==='youtube')return !!ytCredentials()?.channel_id;
- return platform==='facebook'?connections().facebook.configured:!!(id('INSTAGRAM_ACCOUNT_ID')&&(env('INSTAGRAM_DELETE_ACCESS_TOKEN')||env('INSTAGRAM_ACCESS_TOKEN')));
+ return connections().facebook.configured;
+}
+const youtubeVideos='https://www.googleapis.com/youtube/v3/videos';
+async function inspectYoutubeVideo(externalId,token,channelId){
+ const {body:video}=await request(youtubeVideos+'?'+new URLSearchParams({part:'snippet',id:externalId}),{headers:auth(token),signal:AbortSignal.timeout(15000)});
+ if(Array.isArray(video.items)&&video.items.length===0)return {status:'not_found',note:'YouTube did not return this video ID. It may already be removed or inaccessible. No deletion was sent. Check the exact video in YouTube Studio.'};
+ if(video.items?.length!==1||video.items[0].id!==externalId||video.items[0].snippet?.channelId!==channelId)return {status:'failed',note:'YouTube could not verify this video belongs to the approved channel. No deletion was sent.'};
+ return {status:'available',note:'YouTube verified that this video belongs to the approved channel; deletion is available.'};
+}
+export async function verifyYoutube(){
+ try{await youtubeToken(true);return {ok:true,note:'YouTube OAuth and the approved channel are verified for deletion.'};}
+ catch(e){return {ok:false,note:e.definite?e.message:'YouTube verification could not be completed. Check network connectivity.'};}
+}
+export async function checkYoutubeVideo(result){
+ const externalId=remoteId('youtube',result);
+ if(!externalId)return {status:'failed',note:'No valid saved YouTube video ID.'};
+ try{const {token,channelId}=await youtubeToken(true);return await inspectYoutubeVideo(externalId,token,channelId);}
+ catch(e){return {status:'failed',note:e.definite?e.message:'YouTube status could not be checked. No deletion was sent.'};}
 }
 export async function deletePublished(platform,result){
  if(!canDelete(platform,result))return {status:'failed',note:'Published item or deletion credentials unavailable.'};
  const externalId=remoteId(platform,result);
  try{
   if(platform==='youtube'){
-   const {token,channelId}=await youtubeToken(true);
-   const url='https://www.googleapis.com/youtube/v3/videos';
-   const query=new URLSearchParams({part:'snippet',id:externalId});
-   const {body:video}=await request(url+'?'+query,{headers:auth(token),signal:AbortSignal.timeout(15000)});
-   if(video.items?.length!==1||video.items[0].id!==externalId||video.items[0].snippet?.channelId!==channelId)
-    throw fail('YouTube could not verify this video belongs to the approved channel. It may already have been removed or be inaccessible; no deletion was sent.');
-   const {res}=await request(url+'?'+new URLSearchParams({id:externalId}),{method:'DELETE',headers:auth(token),signal:AbortSignal.timeout(30000)});
+   let token,checked;
+   try{const authz=await youtubeToken(true);token=authz.token;checked=await inspectYoutubeVideo(externalId,token,authz.channelId);}
+   catch(e){return {status:'failed',note:e.definite?e.message:'YouTube verification could not be completed. No deletion was sent.'};}
+   if(checked.status!=='available')return checked;
+   const {res}=await request(youtubeVideos+'?'+new URLSearchParams({id:externalId}),{method:'DELETE',headers:auth(token),signal:AbortSignal.timeout(30000)});
    if(res.status!==204)throw new Error('No explicit YouTube deletion confirmation');
    return {status:'deleted',note:'YouTube confirmed deletion (HTTP 204).',externalId};
   }
-  const token=platform==='facebook'?await facebookToken():(env('INSTAGRAM_DELETE_ACCESS_TOKEN')||env('INSTAGRAM_ACCESS_TOKEN'));
+  const token=await facebookToken();
   const {body}=await request(api('graph.facebook.com',externalId),{method:'DELETE',headers:auth(token),signal:AbortSignal.timeout(30000)});
   if(body.success!==true)throw new Error('No explicit deletion confirmation');
   if(body.deleted_id&&String(body.deleted_id)!==externalId)throw new Error('Unexpected deleted ID');
   return {status:'deleted',note:'Platform confirmed deletion.',externalId};
  }catch(e){
-  const note=e.definite?e.message+(platform==='instagram'?' Instagram deletion requires instagram_manage_contents with Facebook Login and access to the connected Page.':platform==='youtube'?' YouTube deletion requires channel authorization with youtube.force-ssl or youtube (upload-only is insufficient).':''):'Deletion outcome uncertain. Verify on the official platform before trying again.';
+  const note=e.definite?e.message:'Deletion outcome uncertain. Verify on the official platform before trying again.';
   return {status:e.definite?'failed':'unconfirmed',note};
  }
 }
@@ -88,7 +103,7 @@ async function youtubeToken(forDeletion=false){
  const c=ytCredentials();if(!c)throw fail('YouTube OAuth is not configured.');
  const {body:t}=await request('https://oauth2.googleapis.com/token',{method:'POST',body:form({client_id:c.client_id,client_secret:c.client_secret||'',refresh_token:c.refresh_token,grant_type:'refresh_token'}),signal:AbortSignal.timeout(15000)});
  if(!t.access_token)throw fail('Google OAuth did not return an access token.');
- if(forDeletion&&typeof t.scope==='string'&&!t.scope.split(/\s+/).some(s=>['https://www.googleapis.com/auth/youtube','https://www.googleapis.com/auth/youtube.force-ssl','https://www.googleapis.com/auth/youtubepartner'].includes(s)))throw fail('YouTube OAuth token lacks a deletion-capable scope. Reauthorize the approved channel before deleting.');
+ if(forDeletion&&!String(t.scope||c.scope||'').split(/\s+/).some(s=>['https://www.googleapis.com/auth/youtube','https://www.googleapis.com/auth/youtube.force-ssl','https://www.googleapis.com/auth/youtubepartner'].includes(s)))throw fail('YouTube OAuth token lacks a verified deletion-capable scope. Reauthorize the approved channel before deleting.');
  const {body:ch}=await request('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true',{headers:auth(t.access_token),signal:AbortSignal.timeout(15000)});
  if(ch.items?.length!==1||ch.items[0].id!==c.channel_id)throw fail('Google authorization does not match the approved YouTube channel.');
  return {token:t.access_token,channelId:c.channel_id};

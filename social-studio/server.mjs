@@ -7,7 +7,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import {validMedia,verifyTikTok,checkTikTokStatus,proofFile} from './tiktok.mjs';
-import {connections,canPublish,publish,verifyFacebook,canDelete,deletePublished} from './official.mjs';
+import {connections,canPublish,publish,verifyFacebook,verifyYoutube,checkYoutubeVideo,remoteId,canDelete,deletePublished} from './official.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 for(const name of process.env.SOCIAL_SKIP_LOCAL_CONFIG==='true'?[]:['gateway.env','.env']){try{process.loadEnvFile(path.join(root,'private',name));}catch(e){if(e.code!=='ENOENT')throw e;}}
@@ -84,6 +84,7 @@ const server=http.createServer(async(req,res)=>{
   if(!trusted(req))throw err('Not authorized',403);
   if(route==='/api/verify/tiktok'&&req.method==='POST')return response(res,200,await verifyTikTok());
   if(route==='/api/verify/facebook'&&req.method==='POST')return response(res,200,await verifyFacebook());
+  if(route==='/api/verify/youtube'&&req.method==='POST')return response(res,200,await verifyYoutube());
   if(route==='/api/state'&&req.method==='GET')return response(res,200,{posts,live,configured:Object.values(connections()).some(c=>c.configured),connections:connections(),timezone:'Africa/Casablanca'});
   if(route==='/api/new'&&req.method==='POST'){
    const name=path.basename(clean(req.headers['x-filename']?decodeURIComponent(req.headers['x-filename']):'',180));const ext=path.extname(name).toLowerCase();
@@ -93,7 +94,7 @@ const server=http.createServer(async(req,res)=>{
    const p={id,title:name.replace(/\.[^.]+$/,'').slice(0,100),media:{name,stored,type:types[ext],size},state:'draft',platforms:['facebook','instagram','tiktok',...(types[ext].startsWith('video/')?['youtube']:[])],captions:{},when:new Date(Date.now()+3600000).toISOString(),youtubePrivacy:'private',created:new Date().toISOString(),results:{}};
    posts.unshift(p);save();return response(res,201,p);
   }
-  const m=route.match(/^\/api\/posts\/([^/]+)(?:\/(media|approve|revoke|delete|delete-published|tiktok-status|tiktok-manual-removal))?$/);
+  const m=route.match(/^\/api\/posts\/([^/]+)(?:\/(media|approve|revoke|delete|delete-published|tiktok-status|tiktok-manual-removal|youtube-status|manual-removal))?$/);
   if(m&&safeId(m[1])){
    const p=find(m[1]);if(!p)throw err('Post not found.',404);
    if(m[2]==='media'&&req.method==='GET'){
@@ -115,6 +116,21 @@ const server=http.createServer(async(req,res)=>{
    }
    if(m[2]==='revoke'){if(p.state!=='scheduled')throw err('Cannot recall a dispatched post.',409);p.state='draft';delete p.approvedAt;save();return response(res,200,p);}
    if(m[2]==='tiktok-status'){if(p.results?.tiktok?.status!=='submitted')throw err('No TikTok submission to check.',409);try{const result=await checkTikTokStatus(p.results.tiktok,p.media.type);addResult(p,'tiktok',result);summarize(p);return response(res,200,{ok:true,result});}catch(e){throw err(e.definite?e.message:'TikTok status could not be checked.',503);}}
+   if(m[2]==='youtube-status'){
+     const r=p.results?.youtube;
+     if(r?.status!=='submitted'||!remoteId('youtube',r)||['deleting','reported'].includes(r.deletion?.status))throw err('No eligible saved YouTube submission to check.',409);
+     const result=await checkYoutubeVideo(r);
+     const patch={verification:{...result,at:new Date().toISOString()}};
+     if(p.results.youtube===r&&r.deletion?.status==='unconfirmed'&&result.status==='available')patch.deletion={...r.deletion,status:'failed',note:'YouTube verified the video still exists. You may explicitly retry deletion.',at:new Date().toISOString()};
+     if(p.results.youtube===r)addResult(p,'youtube',patch);
+     return response(res,200,{ok:result.status==='available',result});
+   }
+   if(m[2]==='manual-removal'){
+     const platform=b.platform,r=['youtube','instagram'].includes(platform)?p.results?.[platform]:null;
+     if(r?.status!=='submitted'||!remoteId(platform,r)||r.deletion?.status==='deleting'||b.confirm!==true)throw err('A saved post ID and explicit manual-removal confirmation are required.',409);
+     addResult(p,platform,{verification:null,deletion:{status:'reported',note:'Removal reported by the user on the official platform; not verified by the API.',at:new Date().toISOString()}});
+     return response(res,200,{ok:true});
+   }
    if(m[2]==='tiktok-manual-removal'){
      const r=p.results?.tiktok;
      if(r?.status!=='submitted'||!/^\d+$/.test(r.postId||'')||b.confirm!==true)throw err('A resolved TikTok post ID and explicit manual-removal confirmation are required.',409);
@@ -123,16 +139,16 @@ const server=http.createServer(async(req,res)=>{
      return response(res,200,{ok:true});
    }
    if(m[2]==='delete-published'){
-       const platform=b.platform,r=typeof platform==='string'&&['facebook','instagram','youtube'].includes(platform)?p.results?.[platform]:null;
-       if(!['submitted','partial','failed','deleted'].includes(p.state)||!['facebook','instagram','youtube'].includes(platform)||b.confirm!==true||!canDelete(platform,r))throw err('No eligible published item or explicit deletion confirmation.',409);
+       const platform=b.platform,r=typeof platform==='string'&&['facebook','youtube'].includes(platform)?p.results?.[platform]:null;
+       if(!['submitted','partial','failed','deleted'].includes(p.state)||!['facebook','youtube'].includes(platform)||b.confirm!==true||!canDelete(platform,r))throw err('No eligible published item or explicit deletion confirmation.',409);
      if(r.deletion?.status==='deleting'||r.deletion?.status==='unconfirmed')throw err('Previous deletion is pending or uncertain. Verify the official platform first.',409);
      addResult(p,platform,{deletion:{status:'deleting',at:new Date().toISOString()}});
      const result=await deletePublished(platform,r);
      if(result.status==='deleted'){
-       addResult(p,platform,{...result,deletion:{status:'deleted',at:new Date().toISOString()}});
+       addResult(p,platform,{...result,verification:null,deletion:{status:'deleted',at:new Date().toISOString()}});
        if(Object.values(p.results).every(x=>x.status==='deleted'||x.status==='failed')){p.state='deleted';save();}
        else {p.state='partial';save();}
-     }else addResult(p,platform,{deletion:{...result,at:new Date().toISOString()}});
+     }else addResult(p,platform,{verification:null,deletion:{...result,at:new Date().toISOString()}});
      return response(res,200,{ok:result.status==='deleted',result});
    }
    if(m[2]==='delete'){if(!editable(p))throw err('Only drafts may be deleted.',409);posts=posts.filter(v=>v.id!==p.id);save();await fsp.unlink(mediaFile(p)).catch(()=>{});return response(res,200,{ok:true});}
